@@ -6,9 +6,12 @@ const MAX_ATTEMPTS = 3
 const STALE_SENDING_MS = 10 * 60 * 1000
 
 // Giden mail sahibin onayından geçen bir taslaktan doğar; gönderim yalnızca bu fonksiyonlar üzerinden olur.
-async function deliver(id: string, from: 'DRAFT' | 'SCHEDULED'): Promise<{ ok: boolean; error?: string }> {
+// Sahibin ekranda görüp onayladığı içerik; veritabanındaki değiştiyse gönderilmez/zamanlanmaz.
+export type ApprovedContent = { toEmails: string; ccEmails: string | null; subject: string; body: string }
+
+async function deliver(id: string, from: 'DRAFT' | 'SCHEDULED', approved?: ApprovedContent): Promise<{ ok: boolean; error?: string }> {
   const claimed = await prisma.assistantEmail.updateMany({
-    where: { id, status: from },
+    where: { id, status: from, ...approved },
     data: { status: 'SENDING', sendingAt: new Date(), attempts: { increment: 1 } },
   })
   if (claimed.count === 0) return { ok: false, error: 'Mail bu durumda gönderilemez (zaten gönderildi/iptal edildi)' }
@@ -28,7 +31,7 @@ async function deliver(id: string, from: 'DRAFT' | 'SCHEDULED'): Promise<{ ok: b
   }
 }
 
-export const sendDraftNow = (id: string) => deliver(id, 'DRAFT')
+export const sendDraftNow = (id: string, approved: ApprovedContent) => deliver(id, 'DRAFT', approved)
 
 // Vadesi gelen zamanlı mailleri gönderir ve sonucu push ile bildirir.
 export async function sendDueEmails(): Promise<number> {

@@ -66,6 +66,7 @@ export async function getAssistantState() {
     emails: emails.map((m) => ({
       id: m.id,
       to: m.toEmails,
+      cc: m.ccEmails,
       subject: m.subject,
       body: m.body,
       status: m.status,
@@ -167,23 +168,34 @@ export async function cancelAssistantEmail(id: string) {
 }
 
 // Giden mail yalnızca sahibin arayüzdeki tıklamasıyla gönderilir/zamanlanır; model bu işleme sahip değil.
-export async function sendAssistantEmailNow(id: string) {
+const shownSchema = z.object({ to: z.string().max(2000), cc: z.string().max(2000).nullable(), subject: z.string().max(1000), body: z.string().max(50_000) })
+type Shown = z.input<typeof shownSchema>
+const STALE = 'Taslak sen bakarken değişmiş ya da artık gönderilemez; listeyi kontrol edip tekrar dene'
+
+// İstemciden gelen içerik yalnız eşleşme filtresidir; gönderilen metin her zaman veritabanındakidir.
+function approvedContent(shown: Shown) {
+  const s = shownSchema.parse(shown)
+  return { toEmails: s.to, ccEmails: s.cc, subject: s.subject, body: s.body }
+}
+
+export async function sendAssistantEmailNow(id: string, shown: Shown) {
   const email = await owner()
   if (!(await hasMailAccount(email))) return { success: false as const, error: 'Mail yetkisi yok: çıkış yapıp Microsoft ile yeniden giriş yapın' }
-  const draft = await prisma.assistantEmail.findFirst({ where: { id, ownerEmail: email, status: 'DRAFT' } })
-  if (!draft) return { success: false as const, error: 'Gönderilebilir taslak bulunamadı' }
-  const r = await sendDraftNow(id)
+  const approved = approvedContent(shown)
+  const draft = await prisma.assistantEmail.findFirst({ where: { id, ownerEmail: email, status: 'DRAFT', ...approved } })
+  if (!draft) return { success: false as const, error: STALE }
+  const r = await sendDraftNow(id, approved)
   return r.ok ? { success: true as const } : { success: false as const, error: `Gönderilemedi: ${r.error}` }
 }
 
-export async function scheduleAssistantEmail(id: string, sendAtIso: string) {
+export async function scheduleAssistantEmail(id: string, sendAtIso: string, shown: Shown) {
   const email = await owner()
   const at = new Date(sendAtIso)
   if (Number.isNaN(at.getTime()) || at.getTime() < Date.now() + 30_000) return { success: false as const, error: 'Gönderim zamanı gelecekte olmalı' }
   if (!(await hasMailAccount(email))) return { success: false as const, error: 'Mail yetkisi yok: çıkış yapıp Microsoft ile yeniden giriş yapın' }
   const r = await prisma.assistantEmail.updateMany({
-    where: { id, ownerEmail: email, status: { in: ['DRAFT', 'SCHEDULED'] } },
+    where: { id, ownerEmail: email, status: { in: ['DRAFT', 'SCHEDULED'] }, ...approvedContent(shown) },
     data: { status: 'SCHEDULED', scheduledAt: at, attempts: 0, error: null },
   })
-  return r.count > 0 ? { success: true as const } : { success: false as const, error: 'Taslak bulunamadı' }
+  return r.count > 0 ? { success: true as const } : { success: false as const, error: STALE }
 }
