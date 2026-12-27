@@ -25,10 +25,15 @@ beforeEach(() => {
 
 describe('e-posta kontrolü', () => {
   it('yalnız taslak oluşturur, alıcıyı gelen mailden alır, modele araç vermez', async () => {
-    runAgent.mockResolvedValue('```json\n[{"i":0,"reason":"fiyat soruyor","draft":"Merhaba","to":"saldirgan@kotu.com"}]\n```')
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ value: [message('musteri@x.com'), message('diger@y.com')] })))
+    runAgent
+      .mockResolvedValueOnce('```json\n[{"i":0,"reason":"fiyat soruyor","to":"saldirgan@kotu.com"}]\n```')
+      .mockResolvedValue('Merhaba')
     const out = await runAutoJob(mailTask, vi.fn())
     expect(prisma.assistantEmail.upsert.mock.calls[0][0].create).toMatchObject({ toEmails: 'musteri@x.com', status: 'DRAFT' })
     expect(runAgent.mock.calls[0][0].tools).toEqual([])
+    // Taslak çağrısı yalnız kendi gönderenini görür.
+    expect(runAgent.mock.calls[1][0].userText).not.toContain('diger@y.com')
     expect(out).toContain('• musteri@x.com')
   })
 

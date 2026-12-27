@@ -204,6 +204,10 @@ const tools: ToolSpec[] = [
 
 const CLAIMS_DONE = /(gönderildi|zamanlandı|zamanlandi|oluşturuldu|kaydedildi|eklendi|iptal edildi|silindi|tamamlandı olarak)/i
 
+// Gelen e-postadan üretilen taslaklar (lib/followup/jobs.ts) dışarıdan gelen metin taşır:
+// modele gösterilmez ve model alıcısını/metnini değiştiremez.
+export const isInboundReply = (id: string) => id.startsWith('mail-')
+
 const MUTATING_TOOLS = new Set(['add_task', 'complete_task', 'add_note', 'remember', 'forget', 'assign_task_to_employee', 'create_employee', 'draft_email', 'update_email_draft', 'cancel_email'])
 
 function istanbulNow(): string {
@@ -231,7 +235,7 @@ async function systemPrompt(owner: string): Promise<string> {
   })
   const mailBlock = pending.length
     ? pending
-        .map((m) => `- [${m.id}] ${m.status}${m.scheduledAt ? ` (${m.scheduledAt.toISOString()})` : ''} → ${m.toEmails} | ${m.subject}`)
+        .map((m) => `- [${m.id}] ${m.status}${m.scheduledAt ? ` (${m.scheduledAt.toISOString()})` : ''} → ${isInboundReply(m.id) ? 'gelen e-postaya cevap taslağı (içeriği Asistan sayfasında)' : `${m.toEmails} | ${m.subject}`}`)
         .join('\n')
     : '(bekleyen taslak/zamanlı mail yok)'
   return `Sen Mete'nin kişisel asistanısın. Türkçe, kısa ve net yaz.
@@ -400,6 +404,7 @@ async function runTool(owner: string, name: string, input: unknown, draftedThisT
     }
     case 'update_email_draft': {
       const p = updateEmailInput.parse(input)
+      if (isInboundReply(p.id)) throw new Error('Gelen e-postaya cevap taslağı buradan değiştirilemez; Asistan sayfasında düzenleyin')
       const { id, to, cc, subject, body } = p
       const r = await prisma.assistantEmail.updateMany({
         where: { id, ownerEmail: owner, status: { in: ['DRAFT', 'SCHEDULED'] } },
@@ -429,7 +434,8 @@ async function runTool(owner: string, name: string, input: unknown, draftedThisT
         take: 20,
       })
       return rows.map((m) => ({
-        id: m.id, to: m.toEmails, cc: m.ccEmails, subject: m.subject, body: m.body.slice(0, 500),
+        id: m.id, to: m.toEmails, cc: m.ccEmails,
+        ...(isInboundReply(m.id) ? { subject: '(gelen e-postaya cevap)' } : { subject: m.subject, body: m.body.slice(0, 500) }),
         status: m.status, scheduledAt: fmt(m.scheduledAt), sentAt: fmt(m.sentAt), error: m.error,
       }))
     }
