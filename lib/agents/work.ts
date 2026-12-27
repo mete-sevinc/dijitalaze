@@ -7,6 +7,7 @@ import { agentTools, GATED_TOOLS } from './tools'
 import { contextBuilder } from './context-builder'
 import { executeToolAction } from './tool-executor'
 import { UserError } from '@/lib/action-log'
+import { FOLLOWUP_SOURCE } from '@/lib/followup/evaluate'
 import { assertWithinBudget, createUsageTracker } from '@/lib/ai/usage'
 
 const MUTATING_TOOLS = new Set(['update_task', 'add_employee_memory'])
@@ -56,7 +57,8 @@ export async function runEmployeeOnTask(taskId: string): Promise<void> {
 Sahibin sana bir iş verdi. Gerekirse araçları kullan, sonra teslim edeceğin çıktıyı (rapor, taslak, plan, cevap) açık ve eksiksiz yaz. Nihai yanıtın doğrudan teslim edilecek metindir; "yaptım" gibi özet değil, işin kendisini ver. Rakam, adet, tutar ve tarihleri yalnızca araç sonuçlarından yaz; araçta olmayan veriyi tahmin etme veya uydurma, "bu veriye erişemiyorum" de. Çıktıyı yarım bırakma: istenen her maddeyi ya veriyle ya da "veri yok" notuyla tamamla. Bilmediğin bir bilgiyi uydurma, eksikse neyin eksik olduğunu belirt.`,
       history: [],
       userText: `Görev: ${task.title}\n${task.description ?? ''}${feedback}`,
-      tools: agentTools,
+      // Otomatik takip görevi güvenilmeyen CRM metni taşır ve gözetimsiz çalışır: araç verilmez, yalnız taslak yazar.
+      tools: task.source === FOLLOWUP_SOURCE ? [] : agentTools,
       run,
       hasSideEffects,
       onUsage: usage.add,

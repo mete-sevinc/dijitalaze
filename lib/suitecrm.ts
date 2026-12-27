@@ -49,6 +49,16 @@ async function listEntries(module: string, query: string, fields: string[], orde
   })
 }
 
+async function openSession() {
+  const { endpoint, user, password } = config()
+  const login = await call<{ id?: string }>(endpoint, 'login', {
+    user_auth: { user_name: user, password: createHash('md5').update(password).digest('hex') },
+    application_name: 'dijitalaze',
+  })
+  if (!login.id) throw new Error('SuiteCRM girişi başarısız (kullanıcı adı/şifre)')
+  return { endpoint, session: login.id }
+}
+
 // İndeks senkronu için: tüm alanlarıyla, date_modified sırasıyla sayfalı okuma. Oturum bir kez açılır.
 // Modül adı ve filigran biçimi doğrulanır; sorguya yalnız doğrulanmış değerler girer.
 export async function crmReader() {
@@ -198,4 +208,35 @@ export async function crmDocumentsForYear(kind: DocKind, year: number): Promise<
     offset = next
   }
   return rows
+}
+
+const unescapeHtml = (v: string) =>
+  v.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+
+// Son değişen kayıtlar (yeniden eskiye). CRM bu kullanıcıya WHERE'li sorguyu reddettiği için (Access Denied)
+// filtreleme burada değil çağıranda yapılır; okuma, sinceMs'den eski kayda ulaşınca durur.
+export async function recentCrmRecords(
+  module: 'Opportunities' | 'AOS_Quotes' | 'Tasks',
+  fields: string[],
+  sinceMs: number
+): Promise<{ rows: Record<string, string>[]; truncated: boolean }> {
+  const reader = await openSession()
+  const cutoff = new Date(sinceMs).toISOString().slice(0, 19).replace('T', ' ')
+  const all = [...fields, 'date_modified']
+  const rows: Record<string, string>[] = []
+  const PAGE = 200
+  for (let offset = 0; offset < 2000; offset += PAGE) {
+    const out = await call<{ entry_list?: Entry[] }>(reader.endpoint, 'get_entry_list', [
+      reader.session, module, '', 'date_modified DESC', offset, all, [], PAGE, 0, false,
+    ])
+    const list = out.entry_list ?? []
+    for (const e of list) {
+      const row: Record<string, string> = { id: e.id }
+      for (const f of all) row[f] = clean(unescapeHtml(String(e.name_value_list[f]?.value ?? '')))
+      if (row.date_modified < cutoff) return { rows, truncated: false }
+      rows.push(row)
+    }
+    if (list.length < PAGE) return { rows, truncated: false }
+  }
+  return { rows, truncated: true }
 }

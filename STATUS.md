@@ -70,3 +70,8 @@ Gerçek Graph (Entra) ile toplu kullanıcı senaryoları (tek kullanıcı var); 
 - `web_read` (lib/web-read.ts): salt okunur, izin listesi: azeotomasyon.com, YouTube/Instagram @azeotomasyon, resmî kurumlar (tubitak/kosgeb/sanayi/ticaret/sbb/resmigazete/mevzuat .gov.tr). Yetki `CAN_READ_WEB` (Selin, Tülin). Site sayfaları Vercel IP'sinden Natro bot korumasına takılıyor (feed çalışıyor); LinkedIn okunamaz.
 - `sharepoint_search/read` (lib/sharepoint.ts): Graph delegated `Sites.Read.All`+`Files.Read` (Entra'ya eklendi, Mete onayladı). Vercel env: SHAREPOINT_OWNER_EMAIL, SHAREPOINT_ALLOWED_PREFIXES (…/AZE_external/), SHAREPOINT_DENIED_PREFIXES (…/Finans/, …/ARSIV_2012-2025/). Yetki `CAN_READ_SHAREPOINT` (Burak, Mehmet). Canlıda doğrulandı; Finans engeli çalışıyor. OneDrive kişisel (-my.sharepoint.com) ve AzeHub bağlı değil.
 - Açık: add_employee_memory onay kapısında değil; daha dar erişim için Sites.Selected; engelli klasör listesi (İK vb.) Mete'den alınmalı.
+
+## 2026-12-27 — Otomatik iş takibi
+- `lib/followup/` + `/api/cron/assistant`: zamanlayıcı 15 dk (07-23 İstanbul, takip 08:00'den sonra). Günün raporu `/reports` (yönetici ajan adına, gün içinde güncellenir), ajan başına günde 1 takip görevi (araçsız taslak, Görevler'de inceleme). Dışarı gönderim ve CRM yazımı yok.
+- CRM kullanıcısının WHERE'li sorguları artık "Access Denied": takip filtresiz okuyup kodda süzüyor (son 180 gün). `pendingQuotes`, `ybaEndingIn`, `crmDocumentsForYear` ve artımlı `crm-sync` aynı sebeple bozuk olmalı (yerelde doğrulandı: pendingQuotes).
+- Neon: 15 dk tetik free kotayı daha çok kullanır; CU-saat'i birkaç gün sonra kontrol et.

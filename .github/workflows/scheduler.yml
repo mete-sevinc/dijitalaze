@@ -1,6 +1,6 @@
 name: scheduler
-# GitHub'ın */5 cron'u güvenilmez; bu iş 30 dakikada bir (yalnız 07-23 İstanbul) uygulamayı tetikler
-# (hatırlatma + zamanlı mail). Sık tetik Neon free'nin 100 CU-saat kotasını doldurur (2026-10 kesintisi);
+# GitHub'ın */5 cron'u güvenilmez; bu iş 15 dakikada bir (yalnız 07-23 İstanbul) uygulamayı tetikler
+# (hatırlatma + zamanlı mail + iş takibi). Sık tetik Neon free'nin 100 CU-saat kotasını doldurur (2026-10 kesintisi);
 # süresi dolunca kendini yeniden başlatır. Saatlik schedule yalnızca zincir koparsa devreye girer.
 on:
   schedule:
@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 358
     steps:
-      - name: 30 dakikada bir tetikle
+      - name: 15 dakikada bir tetikle
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
@@ -23,8 +23,8 @@ jobs:
           fails=0
           while [ "$(date +%s)" -lt "$end" ]; do
             hour=$(TZ=Europe/Istanbul date +%H)
-            if [ "$hour" -lt 7 ]; then sleep 1800; continue; fi
-            if curl --fail --silent --show-error --max-time 50 \
+            if [ "$hour" -lt 7 ]; then sleep 900; continue; fi
+            if curl --fail --silent --show-error --max-time 70 \
                  -H "Authorization: Bearer $CRON_SECRET" \
                  https://dijital.aze.com.tr/api/cron/assistant > /dev/null; then
               fails=0
@@ -33,7 +33,7 @@ jobs:
               echo "tick failed ($fails) at $(date -u +%T)"
               if [ "$fails" -ge 10 ]; then echo "10 ardışık hata, zincir durduruluyor"; exit 1; fi
             fi
-            sleep 1800
+            sleep 900
           done
   continue:
     needs: tick
