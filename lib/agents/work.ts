@@ -7,7 +7,8 @@ import { agentTools, GATED_TOOLS } from './tools'
 import { contextBuilder } from './context-builder'
 import { executeToolAction } from './tool-executor'
 import { UserError } from '@/lib/action-log'
-import { FOLLOWUP_SOURCE } from '@/lib/followup/evaluate'
+import { AUTO_SOURCES, FOLLOWUP_SOURCE } from '@/lib/followup/evaluate'
+import { runAutoJob } from '@/lib/followup/jobs'
 import { assertWithinBudget, createUsageTracker } from '@/lib/ai/usage'
 
 const MUTATING_TOOLS = new Set(['update_task', 'add_employee_memory'])
@@ -50,7 +51,9 @@ export async function runEmployeeOnTask(taskId: string): Promise<void> {
     const feedback = task.reviewNote
       ? `\n\nÖnceki teslimin:\n${task.result ?? '(yok)'}\n\nSahibinin düzeltme isteği: ${task.reviewNote}\nBu geri bildirimi dikkate alarak işi yeniden yap.`
       : ''
-    const result = await runAgent({
+    // Araştırma ve e-posta işleri kendi yolunda çalışır (yeniden deneme de aynı yoldan geçer).
+    const auto = await runAutoJob(task, usage.add)
+    const result = auto ?? await runAgent({
       system: `${contextBuilder.buildSystemPrompt(ctx)}
 
 ## Şu anki görev
@@ -117,12 +120,15 @@ export async function reviewEmployeeTask(taskId: string, decision: 'approve' | '
   if (task.status !== 'REVIEW' || !task.assigneeId) throw new UserError('Görev inceleme durumunda değil')
   const n = note?.trim()
 
+  // Otomatik görev çıktısı dış kaynaklı metin taşır: hafızaya (sonraki sistem promptlarına) yazılmaz.
+  const isAuto = AUTO_SOURCES.includes(task.source ?? '')
+
   if (decision === 'approve') {
     const claimed = await prisma.task.updateMany({
       where: { id: taskId, status: 'REVIEW' },
       data: { status: 'DONE', completedAt: new Date(), reviewNote: n || null },
     })
-    if (claimed.count === 0) return
+    if (claimed.count === 0 || isAuto) return
     await remember(
       task.assigneeId,
       `"${task.title}" görevinde teslim edilen çıktı onaylandı.${n ? ` Sahibin notu: ${n}.` : ''} Örnek çıktı: ${(task.result ?? '').slice(0, 600)}`,

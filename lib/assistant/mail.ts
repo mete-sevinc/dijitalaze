@@ -40,7 +40,8 @@ export async function hasMailAccount(owner: string): Promise<boolean> {
   return (await prisma.assistantMailAccount.count({ where: { ownerEmail: owner } })) > 0
 }
 
-export async function accessToken(owner: string, scope: string = MAIL_SCOPE): Promise<string> {
+// keepOnFailure: henüz verilmemiş bir izni (ör. Mail.Read) denerken gönderim kaydı silinmesin.
+export async function accessToken(owner: string, scope: string = MAIL_SCOPE, keepOnFailure = false): Promise<string> {
   const acc = await prisma.assistantMailAccount.findUnique({ where: { ownerEmail: owner } })
   if (!acc) throw new Error('Mail yetkisi yok: çıkış yapıp Microsoft ile tekrar giriş yapın')
   const issuer = process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER?.replace(/\/v2\.0\/?$/, '')
@@ -57,7 +58,7 @@ export async function accessToken(owner: string, scope: string = MAIL_SCOPE): Pr
     signal: AbortSignal.timeout(15000),
   })
   const json = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; error?: string }
-  if (json.error === 'invalid_grant') {
+  if (json.error === 'invalid_grant' && !keepOnFailure) {
     // Yetki iptal edilmiş/süresi dolmuş: kaydı sil, panel "yeniden giriş yapın" uyarısı göstersin.
     await prisma.assistantMailAccount.deleteMany({ where: { ownerEmail: owner } })
   }

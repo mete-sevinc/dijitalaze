@@ -25,12 +25,12 @@ interface Employee {
 }
 
 const SECTIONS: { key: keyof Report; label: string }[] = [
+  { key: 'nextPriorities', label: 'Öncelikler' },
   { key: 'completedTasks', label: 'Tamamlanan' },
   { key: 'activeTasks', label: 'Aktif' },
   { key: 'blockedTasks', label: 'Takılan' },
   { key: 'risks', label: 'Riskler' },
   { key: 'recommendations', label: 'Öneriler' },
-  { key: 'nextPriorities', label: 'Öncelikler' },
 ]
 
 const fmt = (d: Date) => new Date(d).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })

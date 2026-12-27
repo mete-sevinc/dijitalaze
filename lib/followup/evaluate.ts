@@ -1,10 +1,14 @@
 // Otomatik iş takibi: saf kurallar (veritabanı/CRM yok). Ne gecikti, ne unutuldu, kime gidecek.
 
 export const FOLLOWUP_SOURCE = 'FOLLOWUP'
+export const RESEARCH_SOURCE = 'RESEARCH'
+export const MAIL_SOURCE = 'MAIL'
+// Sistemin kendi açtığı görevler: takip edilmez, araçsız çalışır, çıktıları hafızaya alınmaz.
+export const AUTO_SOURCES: readonly string[] = [FOLLOWUP_SOURCE, RESEARCH_SOURCE, MAIL_SOURCE]
 const DAY = 24 * 60 * 60 * 1000
 const TR_OFFSET = 3 * 60 * 60 * 1000 // Europe/Istanbul, DST yok
 
-export type Role = 'sales' | 'quotes' | 'operations' | 'manager'
+export type Role = 'sales' | 'quotes' | 'operations' | 'marketing' | 'manager'
 export type Kind = 'overdue' | 'blocked' | 'waiting' | 'stale' | 'soon' | 'open'
 
 export interface Finding {
@@ -15,6 +19,8 @@ export interface Finding {
   role: Role
   // Sıralama: gecikme/bekleme gün sayısı.
   days: number
+  // CRM ikincil önceliktir: raporda sona, ajanlara dağıtılmaz.
+  crm?: boolean
 }
 
 export interface InternalTask {
@@ -47,7 +53,7 @@ export function taskFindings(tasks: InternalTask[], now: Date): Finding[] {
   const out: Finding[] = []
   for (const t of tasks) {
     // Takip görevleri takip edilmez (kendi kendini besleyen döngü olmasın).
-    if (t.source === FOLLOWUP_SOURCE || t.status === 'DONE' || t.status === 'CANCELLED') continue
+    if (AUTO_SOURCES.includes(t.source ?? '') || t.status === 'DONE' || t.status === 'CANCELLED') continue
     const base = { assigneeId: t.assigneeId, role: 'manager' as const }
     const idle = daysSince(t.updatedAt, now)
     if (t.status === 'BLOCKED') out.push({ ...base, kind: 'blocked', days: idle, text: `Takılan görev: ${t.title}` })
@@ -95,14 +101,14 @@ export const CRM_FIELDS: Record<CrmModule, string[]> = {
 export function crmFindings(module: CrmModule, rows: Row[], now: Date): Finding[] {
   const rule = RULES[module]
   const today = istanbulDay(now)
-  return rows.filter(rule.open).map((r) => {
+  return rows.filter(rule.open).map((r): Finding => {
     const late = daysPast(r[rule.due], today)
     const modified = crmDate(r.date_modified)
     const idle = modified ? daysSince(modified, now) : 0
     const name = `${rule.label}: ${rule.name(r)}${who(r)}`
-    if (late > 0) return { kind: 'overdue', role: rule.role, days: late, text: `${name} – tarihi ${late} gün geçti` }
-    if (idle >= rule.staleDays) return { kind: 'stale', role: rule.role, days: idle, text: `${name} – ${idle} gündür güncellenmedi` }
-    return { kind: 'open', role: rule.role, days: idle, text: name }
+    if (late > 0) return { crm: true, kind: 'overdue', role: rule.role, days: late, text: `${name} – tarihi ${late} gün geçti` }
+    if (idle >= rule.staleDays) return { crm: true, kind: 'stale', role: rule.role, days: idle, text: `${name} – ${idle} gündür güncellenmedi` }
+    return { crm: true, kind: 'open', role: rule.role, days: idle, text: name }
   })
 }
 
@@ -123,6 +129,7 @@ const ROLE_MATCH: Record<Exclude<Role, 'manager'>, RegExp[]> = {
   sales: [/satış müdür/i, /sat[ıi]ş/i],
   quotes: [/satış mühendis/i, /sat[ıi]ş/i],
   operations: [/operasyon/i],
+  marketing: [/pazarlama/i],
 }
 
 // Yönetici ajan adına dağıtım: görevin sahibi aktifse ona, değilse role uyan ajana, o da yoksa yöneticiye.
@@ -144,32 +151,37 @@ const RANK: Record<Kind, number> = { overdue: 0, blocked: 1, waiting: 2, soon: 3
 export const byUrgency = (a: Finding, b: Finding) => RANK[a.kind] - RANK[b.kind] || a.days - b.days
 
 const LIST_MAX = 40
+const CRM_MAX = 8
 
-export function buildDigest(findings: Finding[], problems: string[]) {
+const cap = (list: string[], max = LIST_MAX) =>
+  list.length > max ? [...list.slice(0, max), `… ve ${list.length - max} kayıt daha`] : list
+
+// Öncelik sırası: e-posta → verdiğin işler/onaylar → araştırma → CRM.
+export function buildDigest(findings: Finding[], problems: string[], mail: string[] = [], research: string[] = []) {
   const sorted = [...findings].sort(byUrgency)
-  const of = (...kinds: Kind[]) => sorted.filter((f) => kinds.includes(f.kind))
-  const cap = (list: Finding[]) => {
-    const lines = list.slice(0, LIST_MAX).map((f) => f.text)
-    if (list.length > LIST_MAX) lines.push(`… ve ${list.length - LIST_MAX} kayıt daha`)
-    return lines
-  }
-  const overdue = of('overdue')
-  const blocked = of('blocked', 'waiting')
-  const stale = of('stale')
+  const own = sorted.filter((f) => !f.crm)
+  const crm = sorted.filter((f) => f.crm)
+  const urgent = own.filter((f) => ACTIONABLE.has(f.kind))
+  const overdue = own.filter((f) => f.kind === 'overdue')
+  const blocked = own.filter((f) => f.kind === 'blocked' || f.kind === 'waiting')
+  const crmLate = crm.filter((f) => f.kind === 'overdue')
+  const texts = (list: Finding[]) => list.map((f) => f.text)
+
   const recommendations: string[] = []
-  if (overdue.length) recommendations.push(`${overdue.length} geciken iş için sorumlularla yeni tarih belirleyin.`)
+  if (mail.length) recommendations.push('E-posta taslaklarını Asistan sayfasında kontrol edip gönderin.')
+  if (overdue.length) recommendations.push(`${overdue.length} geciken iş için yeni tarih belirleyin.`)
   if (blocked.length) recommendations.push(`${blocked.length} iş takılı ya da onayını bekliyor.`)
-  if (stale.length) recommendations.push(`${stale.length} iş unutulmuş görünüyor; kapatın ya da güncelleyin.`)
 
   return {
     summary:
-      `Otomatik takip: ${findings.length} açık iş, ${overdue.length} gecikmiş, ${blocked.length} takılı/bekleyen, ${stale.length} unutulmuş.` +
+      `Günlük rapor: ${mail.length} cevap bekleyen e-posta, ${urgent.length} ilgi bekleyen iş, ${research.length} araştırma. ` +
+      `CRM: ${crm.length} açık, ${crmLate.length} gecikmiş.` +
       (problems.length ? ` DİKKAT: ${problems.join('; ')}.` : ''),
-    activeTasks: cap(sorted),
-    blockedTasks: cap(blocked),
-    risks: [...problems, ...cap(overdue)],
+    nextPriorities: [...cap(mail, 10), ...cap(texts(urgent), 15), ...research],
+    activeTasks: cap(texts(own)),
+    blockedTasks: cap(texts(blocked)),
+    risks: [...problems, ...cap(texts(overdue)), ...cap(texts(crmLate), CRM_MAX)],
     recommendations,
-    nextPriorities: sorted.slice(0, 5).map((f) => f.text),
-    overdueTexts: overdue.map((f) => f.text.replace(/ – tarihi \d+ gün geçti$/, '')),
+    overdueTexts: texts(overdue),
   }
 }

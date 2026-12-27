@@ -19,6 +19,10 @@ vi.mock('@/lib/company', () => ({ getCompanyId: async () => 'c1' }))
 vi.mock('@/lib/assistant/push', () => ({ sendPushToOwner }))
 vi.mock('@/lib/agents/work', () => ({ runEmployeeOnTask }))
 vi.mock('@/lib/suitecrm', () => ({ recentCrmRecords }))
+vi.mock('@/lib/followup/jobs', () => ({
+  soleOwner: () => 'a@b.c',
+  RESEARCH_TOPICS: [{ key: 'rakip', role: 'marketing', title: 'Rakip', query: 'q' }],
+}))
 
 import { buildDigest, crmFindings, route, taskFindings, type Agent } from '@/lib/followup/evaluate'
 import { runFollowUp } from '@/lib/followup/run'
@@ -77,11 +81,13 @@ describe('takip kuralları', () => {
     expect(route({ ...base, role: 'manager', assigneeId: 'ayrılmış' }, agents)).toBe('gm')
   })
 
-  it('raporda CRM sorununu gizlemez ve uzun listeyi keser', () => {
-    const many = Array.from({ length: 45 }, (_, i) => ({ kind: 'overdue' as const, role: 'sales' as const, days: i, text: `f${i}` }))
-    const d = buildDigest(many, ['CRM Tasks okunamadı'])
+  it('rapor önceliği: e-posta, sonra işler, sonra araştırma; CRM listeyi doldurmaz', () => {
+    const crm = Array.from({ length: 45 }, (_, i) => ({ crm: true, kind: 'overdue' as const, role: 'sales' as const, days: i, text: `crm${i}` }))
+    const own = { kind: 'overdue' as const, role: 'manager' as const, days: 1, text: 'benim işim' }
+    const d = buildDigest([...crm, own], ['CRM Tasks okunamadı'], ['E-posta: x'], ['Araştırma: y'])
+    expect(d.nextPriorities).toEqual(['E-posta: x', 'benim işim', 'Araştırma: y'])
     expect(d.summary).toContain('DİKKAT: CRM Tasks okunamadı')
-    expect(d.risks).toHaveLength(42) // sorun + 40 kayıt + "daha" satırı
+    expect(d.risks).toHaveLength(11) // sorun + kendi işi + 8 CRM + "daha" satırı
   })
 })
 
@@ -90,6 +96,7 @@ describe('takip çalıştırması', () => {
     vi.resetAllMocks()
     prisma.employee.findMany.mockResolvedValue(agents)
     prisma.task.findMany.mockResolvedValue([])
+    process.env.AUTH_ALLOWED_EMAIL = 'a@b.c'
     prisma.approval.findMany.mockResolvedValue([])
     prisma.assistantTask.findMany.mockResolvedValue([])
     prisma.assistantPushSubscription.findMany.mockResolvedValue([{ ownerEmail: 'a@b.c' }])
@@ -101,15 +108,21 @@ describe('takip çalıştırması', () => {
     }))
   })
 
-  it('ilk çağrıda rapor açar, haber verir, ajana görev açar ve tek taslak başlatır', async () => {
+  const created = () => prisma.task.create.mock.calls.map((c) => c[0].data)
+
+  it('ilk çağrıda rapor açar, e-posta ve araştırma işlerini açar, tek iş başlatır', async () => {
+    prisma.task.findMany.mockResolvedValueOnce([task({ status: 'BLOCKED' })]).mockResolvedValue([])
     const r = await runFollowUp(now)
-    expect(r).toMatchObject({ overdue: 1, dispatched: 1, drafting: 1 })
+    expect(r).toMatchObject({ dispatched: 1, drafting: 1 })
     expect(prisma.employeeReport.create.mock.calls[0][0].data).toMatchObject({ id: 'followup-2026-12-28', employeeId: 'gm' })
-    expect(prisma.task.create.mock.calls[0][0].data).toMatchObject({
-      id: 'followup-2026-12-28-se', assigneeId: 'se', creatorId: 'gm', source: 'FOLLOWUP',
-    })
+    expect(created().map((t) => t.id)).toEqual(['mail-2026-12-28', 'research-2026-12-28-rakip', 'followup-2026-12-28-se'])
     expect(sendPushToOwner).toHaveBeenCalledTimes(1)
     expect(after).toHaveBeenCalledTimes(1)
+  })
+
+  it('yalnız CRM gecikmesi ajan görevi açmaz', async () => {
+    const r = await runFollowUp(now)
+    expect(r).toMatchObject({ dispatched: 0 })
   })
 
   it('aynı gün ikinci çağrı görevi ve bildirimi yinelemez', async () => {
@@ -118,14 +131,19 @@ describe('takip çalıştırması', () => {
     sendPushToOwner.mockClear()
     prisma.employeeReport.findUnique.mockResolvedValue({ risks })
     prisma.task.create.mockRejectedValue({ code: 'P2002' })
-    const r = await runFollowUp(new Date(now.getTime() + 15 * 60_000))
-    expect(r).toMatchObject({ dispatched: 0 })
+    await runFollowUp(new Date(now.getTime() + 15 * 60_000))
+    expect(sendPushToOwner).not.toHaveBeenCalled()
+  })
+
+  it('izin listesinden çıkan aboneye bildirim gitmez', async () => {
+    prisma.assistantPushSubscription.findMany.mockResolvedValue([{ ownerEmail: 'eski@b.c' }])
+    await runFollowUp(now)
     expect(sendPushToOwner).not.toHaveBeenCalled()
   })
 
   it('CRM çökerse iç takip sürer ve rapor bunu söyler', async () => {
     recentCrmRecords.mockRejectedValue(new Error('down'))
-    prisma.task.findMany.mockResolvedValue([task({ status: 'BLOCKED' })])
+    prisma.task.findMany.mockResolvedValueOnce([task({ status: 'BLOCKED' })]).mockResolvedValue([])
     const r = await runFollowUp(now)
     expect(r).toMatchObject({ open: 1, dispatched: 1 })
     expect(prisma.employeeReport.create.mock.calls[0][0].data.summary).toContain('okunamadı')
