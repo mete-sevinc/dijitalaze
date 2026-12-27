@@ -434,9 +434,12 @@ async function runTool(owner: string, name: string, input: unknown, draftedThisT
         take: 20,
       })
       return rows.map((m) => ({
-        id: m.id, to: m.toEmails, cc: m.ccEmails,
-        ...(isInboundReply(m.id) ? { subject: '(gelen e-postaya cevap)' } : { subject: m.subject, body: m.body.slice(0, 500) }),
-        status: m.status, scheduledAt: fmt(m.scheduledAt), sentAt: fmt(m.sentAt), error: m.error,
+        id: m.id,
+        // Gelen e-postaya cevapta gönderen adresi, konu, metin ve hata da dış kaynaklıdır: modele verilmez.
+        ...(isInboundReply(m.id)
+          ? { subject: '(gelen e-postaya cevap)' }
+          : { to: m.toEmails, cc: m.ccEmails, subject: m.subject, body: m.body.slice(0, 500), error: m.error }),
+        status: m.status, scheduledAt: fmt(m.scheduledAt), sentAt: fmt(m.sentAt),
       }))
     }
     default:

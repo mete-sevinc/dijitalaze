@@ -67,6 +67,7 @@ export async function getAssistantState() {
       id: m.id,
       to: m.toEmails,
       subject: m.subject,
+      body: m.body,
       status: m.status,
       scheduledAt: m.scheduledAt?.toISOString() ?? null,
       error: m.error,

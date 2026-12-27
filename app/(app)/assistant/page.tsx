@@ -17,7 +17,7 @@ import { PushToggle } from '@/components/push-toggle'
 type Msg = { id: string; role: string; content: string }
 type Task = { id: string; title: string; dueAt: string | null; remindAt: string | null }
 type Note = { id: string; content: string }
-type Mail = { id: string; to: string; subject: string; status: string; scheduledAt: string | null; error: string | null }
+type Mail = { body: string; id: string; to: string; subject: string; status: string; scheduledAt: string | null; error: string | null }
 type Memory = { id: string; content: string; kind: string }
 
 const dt = new Intl.DateTimeFormat('tr-TR', {
@@ -141,7 +141,7 @@ export default function AssistantPage() {
   }
 
   async function sendMailNow(m: Mail) {
-    if (!window.confirm(`Gönderilsin mi?\n\nKime: ${m.to}\nKonu: ${m.subject}\n\nBu işlem geri alınamaz.`)) return
+    if (!window.confirm(`Gönderilsin mi?\n\nKime: ${m.to}\nKonu: ${m.subject}\n\n${m.body}\n\nBu işlem geri alınamaz.`)) return
     setMailMsg(null)
     const res = await sendAssistantEmailNow(m.id)
     if (!res.success) setMailMsg(res.error)
@@ -259,6 +259,12 @@ export default function AssistantPage() {
                     {m.status === 'SCHEDULED' && m.scheduledAt && ` ${dt.format(new Date(m.scheduledAt))}`}
                   </p>
                   {m.error && <p className="text-xs text-red-600">{m.error}</p>}
+                  {/* Gönderim onayı ancak metin görülerek verilebilir. */}
+                  {['DRAFT', 'SCHEDULED', 'FAILED'].includes(m.status) && (
+                    <p className="mt-1 whitespace-pre-wrap break-words rounded border border-slate-200 p-2 text-xs text-slate-700 max-h-32 overflow-auto">
+                      {m.body}
+                    </p>
+                  )}
                   {m.status === 'DRAFT' && mailConnected && (
                     <div className="flex flex-wrap items-center gap-2 mt-1">
                       <button onClick={() => sendMailNow(m)} className="text-xs rounded bg-slate-900 text-white px-2 py-1" aria-label={`Şimdi gönder: ${m.subject}`}>

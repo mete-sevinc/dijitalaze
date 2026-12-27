@@ -88,7 +88,7 @@ async function scanMail(onUsage: Usage): Promise<string> {
   const messages = ((await res.json()) as { value?: GraphMessage[] }).value ?? []
   const inbox = messages.filter((m) => {
     const a = m.from?.emailAddress?.address ?? ''
-    return /^[^\s,;<>@]+@[^\s,;<>@]+$/.test(a) && a.toLowerCase() !== owner && !/no-?reply|mailer-daemon|newsletter/i.test(a)
+    return z.string().email().max(254).safeParse(a).success && a.toLowerCase() !== owner && !/no-?reply|mailer-daemon|newsletter/i.test(a)
   })
   if (!inbox.length) return 'Son 3 günde cevap bekleyen e-posta yok.'
 
